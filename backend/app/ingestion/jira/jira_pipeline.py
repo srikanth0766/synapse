@@ -1,4 +1,3 @@
-import os
 import re
 import requests
 from typing import List, Dict, Optional
@@ -67,17 +66,15 @@ class JiraClient:
         if not self.email or not self.api_token:
             raise ValueError("JIRA_EMAIL and JIRA_API_TOKEN are required.")
 
-    def _get(self, path: str, params: Optional[dict] = None) -> dict | list | None:
+    def _get(self, path: str, params: Optional[dict] = None) -> dict | list:
         try:
             response = self.session.get(f"{self.base_url}{path}", params=params, timeout=20)
             if response.status_code == 404:
-                print(f"Not found: {path}")
-                return None
+                raise RuntimeError(f"Jira resource not found: {path}")
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            print(f"Jira API error for {path}: {e}")
-            return None
+            raise RuntimeError(f"Jira API error for {path}: {e}") from e
 
     def search_users(self, query: str) -> List[dict]:
         data = self._get(f"{JIRA_API_BASE}/user/search", params={"query": query})
@@ -156,7 +153,10 @@ def fetch_jira_user(client: JiraClient, employee_email: str) -> Optional[dict]:
         if employee_email_lower in (user.get("displayName") or "").lower():
             return user
 
-    return users[0] if users else None
+    if users:
+        return users[0]
+
+    raise ValueError(f"No Jira user found for email: {employee_email}")
 
 
 def parse_issue(issue: dict) -> JiraIssueRecord:
@@ -194,12 +194,9 @@ def parse_issue(issue: dict) -> JiraIssueRecord:
 
 def fetch_issues_for_user(client: JiraClient, employee_email: str) -> tuple[Optional[dict], List[JiraIssueRecord]]:
     user = fetch_jira_user(client, employee_email)
-    if not user:
-        return None, []
-
     account_id = user.get("accountId")
     if not account_id:
-        return user, []
+        raise ValueError(f"Jira user for {employee_email} is missing an accountId.")
 
     jql = f'assignee = "{account_id}" OR reporter = "{account_id}" ORDER BY updated DESC'
     raw_issues = client.search_issues(jql=jql, fields=SEARCH_FIELDS)
